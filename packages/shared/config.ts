@@ -66,6 +66,7 @@ const allEnv = z.object({
     .enum(["client_secret_basic", "client_secret_post"])
     .default("client_secret_basic"),
   OAUTH_PROVIDER_NAME: z.string().default("Custom Provider"),
+  MCP_SERVER_ENABLED: stringBool("false"),
   TURNSTILE_SITE_KEY: z.string().optional(),
   TURNSTILE_SECRET_KEY: z.string().optional(),
   OPENAI_API_KEY: z.string().optional(),
@@ -283,6 +284,33 @@ const allEnv = z.object({
   STRIPE_WEBHOOK_SECRET: z.string().optional(),
   STRIPE_PRICE_ID: z.string().optional(),
   STRIPE_YEARLY_PRICE_ID: z.string().optional(),
+  STRIPE_API_BASE_URL: z
+    .string()
+    .url()
+    .refine(
+      (s) => {
+        const url = new URL(s);
+        return (
+          (url.protocol === "http:" || url.protocol === "https:") &&
+          url.pathname === "/" &&
+          !url.search &&
+          !url.hash
+        );
+      },
+      {
+        message:
+          "STRIPE_API_BASE_URL must be an http(s) origin without a path, query, or hash",
+      },
+    )
+    .optional(),
+
+  // Referral program configuration (opt-in; requires Stripe billing)
+  REFERRALS_ENABLED: stringBool("false"),
+  REFERRALS_REWARD_CHECK_INTERVAL_SEC: z.coerce
+    .number()
+    .int()
+    .positive()
+    .optional(),
 
   // RevenueCat (mobile in-app purchases) configuration
   REVENUECAT_PROJECT_ID: z.string().optional(),
@@ -400,6 +428,9 @@ const serverConfigSchema = allEnv.transform((val, ctx) => {
         scope: val.OAUTH_SCOPE,
         tokenEndpointAuthMethod: val.OAUTH_TOKEN_ENDPOINT_AUTH_METHOD,
         name: val.OAUTH_PROVIDER_NAME,
+      },
+      mcp: {
+        enabled: val.MCP_SERVER_ENABLED,
       },
       turnstile: {
         enabled: val.TURNSTILE_SITE_KEY !== undefined,
@@ -624,7 +655,12 @@ const serverConfigSchema = allEnv.transform((val, ctx) => {
       webhookSecret: val.STRIPE_WEBHOOK_SECRET,
       priceId: val.STRIPE_PRICE_ID,
       yearlyPriceId: val.STRIPE_YEARLY_PRICE_ID,
+      apiBaseUrl: val.STRIPE_API_BASE_URL,
       isConfigured: !!val.STRIPE_SECRET_KEY && !!val.STRIPE_PUBLISHABLE_KEY,
+    },
+    referrals: {
+      enabled: val.REFERRALS_ENABLED,
+      rewardCheckIntervalSec: val.REFERRALS_REWARD_CHECK_INTERVAL_SEC,
     },
     revenueCat: {
       projectId: val.REVENUECAT_PROJECT_ID,
@@ -725,6 +761,15 @@ const serverConfigSchema = allEnv.transform((val, ctx) => {
     });
     return z.NEVER;
   }
+  if (obj.referrals.enabled && !obj.stripe.isConfigured) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      message:
+        "To enable referrals (REFERRALS_ENABLED), Stripe must be configured",
+      fatal: true,
+    });
+    return z.NEVER;
+  }
   return obj;
 });
 
@@ -779,6 +824,9 @@ export const clientConfig = {
   },
   problemReports: {
     enabled: serverConfig.problemReports.enabled,
+  },
+  referrals: {
+    enabled: serverConfig.referrals.enabled,
   },
   serverVersion: serverConfig.serverVersion,
   disableNewReleaseCheck: serverConfig.disableNewReleaseCheck,

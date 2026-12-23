@@ -19,13 +19,11 @@ import {
   bookmarkTexts,
 } from "@karakeep/db/schema";
 import { deleteAsset } from "@karakeep/shared-server";
-import serverConfig from "@karakeep/shared/config";
-import { createSignedToken } from "@karakeep/shared/signedTokens";
-import { zAssetSignedTokenSchema } from "@karakeep/shared/types/assets";
 import { zAssetTypesSchema } from "@karakeep/shared/types/bookmarks";
 import { getAssetUrl } from "@karakeep/shared/utils/assetUtils";
 
 import { AuthedContext } from "..";
+import { getPublicSignedAssetUrl } from "../lib/assetUrls";
 import {
   isAllowedToAttachAsset,
   isAllowedToDetachAsset,
@@ -381,7 +379,10 @@ export class Asset {
         await BareBookmark.bareFromId(this.ctx, this.asset.bookmarkId);
         return true;
       } catch (e) {
-        if (e instanceof TRPCError && e.code === "FORBIDDEN") {
+        if (
+          e instanceof TRPCError &&
+          (e.code === "FORBIDDEN" || e.code === "NOT_FOUND")
+        ) {
           return false;
         }
         throw e;
@@ -409,15 +410,6 @@ export class Asset {
     assetOwnerId: string,
     expireAt: number,
   ) {
-    const payload: z.infer<typeof zAssetSignedTokenSchema> = {
-      assetId,
-      userId: assetOwnerId,
-    };
-    const signedToken = createSignedToken(
-      payload,
-      serverConfig.signingSecret(),
-      expireAt,
-    );
-    return `${serverConfig.publicApiUrl}/public/assets/${assetId}?token=${signedToken}`;
+    return getPublicSignedAssetUrl(assetId, assetOwnerId, expireAt);
   }
 }
